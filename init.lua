@@ -18,7 +18,7 @@ vim.g.loaded_ruby_provider = 0
 --    https://github.com/folke/lazy.nvim
 --    `:help lazy.nvim.txt` for more info
 local lazypath = vim.fn.stdpath 'data' .. '/lazy/lazy.nvim'
-if not vim.loop.fs_stat(lazypath) then
+if not vim.uv.fs_stat(lazypath) then
   vim.fn.system {
     'git',
     'clone',
@@ -209,7 +209,15 @@ require('lazy').setup({
     version = '*',
     event = 'InsertEnter',
     opts = {
-      keymap = { preset = 'default' },
+      keymap = {
+        preset = 'default',
+        -- Tab accepts the open menu (the selected item, or the first).
+        -- With the menu closed it still jumps a snippet, then inserts a tab.
+        ['<Tab>'] = { 'select_and_accept', 'snippet_forward', 'fallback' },
+        -- Enter accepts a selected item and does not also insert a newline.
+        -- With no selection it is a normal newline.
+        ['<CR>'] = { 'accept', 'fallback' },
+      },
       completion = { documentation = { auto_show = true } },
       appearance = {
         nerd_font_variant = 'normal',
@@ -518,9 +526,18 @@ vim.keymap.set({ 'n', 'v' }, '<Space>', '<Nop>', { silent = true })
 vim.keymap.set('n', 'k', "v:count == 0 ? 'gk' : 'k'", { expr = true, silent = true })
 vim.keymap.set('n', 'j', "v:count == 0 ? 'gj' : 'j'", { expr = true, silent = true })
 
--- Diagnostic keymaps
-vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, { desc = 'Go to previous diagnostic message' })
-vim.keymap.set('n', ']d', vim.diagnostic.goto_next, { desc = 'Go to next diagnostic message' })
+-- Diagnostic keymaps. jump() is the replacement for the deprecated
+-- goto_prev/goto_next. The float on arrival matches what those used to open.
+local function diagnostic_jump(count)
+  vim.diagnostic.jump({
+    count = count,
+    on_jump = function()
+      vim.diagnostic.open_float({ scope = 'cursor', focus = false })
+    end,
+  })
+end
+vim.keymap.set('n', '[d', function() diagnostic_jump(-1) end, { desc = 'Go to previous diagnostic message' })
+vim.keymap.set('n', ']d', function() diagnostic_jump(1) end, { desc = 'Go to next diagnostic message' })
 vim.keymap.set('n', '<leader>E', vim.diagnostic.open_float, { desc = 'Open floating diagnostic message' })
 vim.keymap.set('n', '<leader>q', vim.diagnostic.setloclist, { desc = 'Open diagnostics list' })
 
@@ -601,11 +618,11 @@ vim.keymap.set('n', '<C-w><C-q>', function()
 end, { desc = 'Quit window with confirmation' })
 
 -- [[ Highlight on yank ]]
--- See `:help vim.highlight.on_yank()`
+-- See `:help vim.hl.hl_op()`
 local highlight_group = vim.api.nvim_create_augroup('YankHighlight', { clear = true })
 vim.api.nvim_create_autocmd('TextYankPost', {
   callback = function()
-    vim.highlight.on_yank()
+    vim.hl.hl_op()
   end,
   group = highlight_group,
   pattern = '*',
@@ -630,6 +647,31 @@ vim.api.nvim_create_autocmd('BufEnter', {
   end,
   group = empty_buffer_group,
   pattern = '*',
+})
+
+-- A scratch note has no filename, so marksman stays detached (see tooling.lua).
+-- :write on an unnamed buffer does not fire BufFilePost, so re-check on write
+-- and on :file / :saveas. Skip the hook when marksman is already attached.
+vim.api.nvim_create_autocmd({ 'BufWritePost', 'BufFilePost' }, {
+  callback = function(ev)
+    local name = vim.api.nvim_buf_get_name(ev.buf)
+    local unsafe = name == '' or name:match('^%a[%w+.-]+://')
+    if vim.bo[ev.buf].filetype ~= 'markdown' or unsafe then
+      if unsafe then
+        for _, client in ipairs(vim.lsp.get_clients({ bufnr = ev.buf, name = 'marksman' })) do
+          vim.lsp.buf_detach_client(ev.buf, client.id)
+        end
+      end
+      return
+    end
+    if vim.lsp.get_clients({ bufnr = ev.buf, name = 'marksman' })[1] then
+      return
+    end
+    vim.api.nvim_buf_call(ev.buf, function()
+      pcall(vim.api.nvim_exec_autocmds, 'FileType', { group = 'nvim.lsp.enable' })
+    end)
+  end,
+  group = empty_buffer_group,
 })
 
 -- [[ Set .mdx files as markdown ]]

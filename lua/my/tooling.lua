@@ -21,7 +21,20 @@ M.lsp_servers = {
       },
     },
   },
-  marksman = {},
+  marksman = {
+    -- Marksman parses document URIs with System.Uri and treats a bad one as fatal
+    -- (exit 1, "The hostname could not be parsed"). Two buffer names produce those
+    -- URIs: an unnamed scratch note (Neovim sends "file://"), and any non-file
+    -- name such as "https://", "zipfile://", or "oil://". A real markdown path
+    -- still attaches, using the same root markers as nvim-lspconfig.
+    root_dir = function(bufnr, on_dir)
+      local name = vim.api.nvim_buf_get_name(bufnr)
+      if name == '' or name:match('^%a[%w+.-]+://') then
+        return
+      end
+      on_dir(vim.fs.root(bufnr, { '.marksman.toml', '.git' }))
+    end,
+  },
   rust_analyzer = {},
   ts_ls = {},
   yamlls = {},
